@@ -1,2 +1,2 @@
 def discount(price):
-    return 10 if price >= 100 else -1
+    return 10 if price >= 100 else 0
