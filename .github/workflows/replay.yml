@@ -1,0 +1,92 @@
+name: Pytest regression replay
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+env:
+  PR_BASE: ${{ github.event.pull_request.base.sha }}
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+jobs:
+  collect:
+    name: Collect ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [before, after]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.PR_BASE }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: base
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.PR_HEAD }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: head
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C head rev-parse HEAD)" = "$PR_HEAD"
+          git -C base fetch --no-tags --no-recurse-submodules ../head HEAD
+      - uses: ./base/.github/pytest-replay
+        with:
+          mode: ${{ matrix.side }}
+          repo: base
+          base: ${{ env.PR_BASE }}
+          head: ${{ env.PR_HEAD }}
+          package: demo # Replace with the project's top-level import name.
+          output: observation.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: replay-${{ matrix.side }}-${{ github.run_attempt }}
+          path: observation.json
+          if-no-files-found: error
+          retention-days: 3
+  summary:
+    needs: collect
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.PR_BASE }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: base
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.PR_HEAD }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: head
+      - shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C head rev-parse HEAD)" = "$PR_HEAD"
+          git -C base fetch --no-tags --no-recurse-submodules ../head HEAD
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: replay-before-${{ github.run_attempt }}
+          path: observations/before
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: replay-after-${{ github.run_attempt }}
+          path: observations/after
+      - uses: ./base/.github/pytest-replay
+        with:
+          mode: summary
+          repo: base
+          base: ${{ env.PR_BASE }}
+          head: ${{ env.PR_HEAD }}
+          package: demo # Keep this identical to collect.
+          before-file: observations/before/observation.json
+          after-file: observations/after/observation.json

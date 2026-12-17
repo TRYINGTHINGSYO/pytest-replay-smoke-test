@@ -1,0 +1,64 @@
+name: Pytest Regression Replay
+description: Compare new and changed pytest tests on the merge base and PR head
+inputs:
+  mode:
+    description: before, after, or summary
+    required: true
+  repo:
+    description: Git repository with the base and head objects
+    required: true
+  base:
+    description: Exact PR base commit SHA
+    required: true
+  head:
+    description: Exact PR head commit SHA
+    required: true
+  source-root:
+    description: Repository-relative import root
+    default: src
+  package:
+    description: Newline-separated top-level project packages to verify
+    required: true
+  helpers:
+    description: Newline-separated, individually allowed helper paths under tests/
+    default: ''
+  lock:
+    description: Base-side pip lock with hashes
+    default: requirements.lock
+  output:
+    description: Path for an observation JSON file
+    default: observation.json
+  before-file:
+    description: Downloaded before-report path for summary
+    default: before.json
+  after-file:
+    description: Downloaded after-report path for summary
+    default: after.json
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5
+      with:
+        python-version: '3.12.16'
+    - shell: bash
+      env:
+        RR_MODE: ${{ inputs.mode }}
+        RR_REPO: ${{ inputs.repo }}
+        RR_BASE: ${{ inputs.base }}
+        RR_HEAD: ${{ inputs.head }}
+        RR_SOURCE_ROOT: ${{ inputs.source-root }}
+        RR_PACKAGES: ${{ inputs.package }}
+        RR_HELPERS: ${{ inputs.helpers }}
+        RR_LOCK: ${{ inputs.lock }}
+        RR_OUT: ${{ inputs.output }}
+        RR_BEFORE: ${{ inputs.before-file }}
+        RR_AFTER: ${{ inputs.after-file }}
+      run: |
+        set -euo pipefail
+        case "$RR_MODE" in before|after|summary) ;; *) exit 2 ;; esac
+        [[ "$RR_BASE" =~ ^[a-f0-9]{40}$ && "$RR_HEAD" =~ ^[a-f0-9]{40}$ ]]
+        args=(--repo="$RR_REPO" --base="$RR_BASE" --head="$RR_HEAD" --source-root="$RR_SOURCE_ROOT"
+              --lock="$RR_LOCK" --output="$RR_OUT" --before-file="$RR_BEFORE" --after-file="$RR_AFTER")
+        while IFS= read -r val; do [[ -z "$val" ]] || args+=(--package="$val"); done <<< "$RR_PACKAGES"
+        while IFS= read -r val; do [[ -z "$val" ]] || args+=(--helper="$val"); done <<< "$RR_HELPERS"
+        python "$GITHUB_ACTION_PATH/replay.py" "$RR_MODE" "${args[@]}"
